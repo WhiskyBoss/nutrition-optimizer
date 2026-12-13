@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>營養最佳化 LP 餐單規劃 Nutrition Optimizer</title>
+<style>
+:root{--bg:#101a12;--card:#1c2b1f;--ink:#e7f2e4;--mut:#9db8a2;--acc:#7ed957;--bad:#f87171;--warn:#fbbf24}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:20px 16px 4px;max-width:980px;margin:auto}
+h1{font-size:1.5rem;margin:0 0 6px}.sub{color:var(--mut);margin:0}
+main{max-width:980px;margin:auto;padding:12px 16px 32px;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid #33513a;border-radius:14px;padding:16px}
+.warn{border-color:var(--warn);background:#2a2110}.warn strong{color:var(--warn)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+label{font-size:.85rem;color:var(--mut);display:block}
+input,select{width:100%;margin-top:4px;padding:9px;border-radius:8px;border:1px solid #47634f;background:#0d150e;color:var(--ink);font-size:1rem}
+button{background:var(--acc);color:#12300a;border:0;border-radius:10px;padding:12px 20px;font-size:1.05rem;font-weight:700;cursor:pointer;width:100%}
+table{width:100%;border-collapse:collapse;font-size:.9rem}
+td,th{padding:6px 4px;border-bottom:1px solid #33513a;text-align:right}
+td:first-child,th:first-child{text-align:left}
+.scroll{overflow-x:auto}
+.bar{height:10px;background:#0d150e;border-radius:5px;overflow:hidden;min-width:70px}
+.bar i{display:block;height:100%;background:var(--acc)}
+.err{color:var(--bad);font-weight:700}.ok{color:var(--acc);font-weight:700}
+footer{max-width:980px;margin:auto;padding:0 16px 36px;color:var(--mut);font-size:.85rem}
+small{color:var(--mut)}
+</style>
+</head>
+<body>
+<header>
+<h1>🥗 營養最佳化：線性規劃餐單</h1>
+<p class="sub">用真正的兩階段 Simplex 線性規劃求解器，在 16 種食物中決定每種吃幾份，於滿足熱量／蛋白質／纖維等約束下，讓成本（或熱量）最小、或蛋白質最大。這是 1940 年代 Stigler 飲食問題的現代版。</p>
+</header>
+<main>
+<section class="card warn">
+<strong>⚠️ 非醫療／營養建議：</strong>食物營養值為教科書等級的近似值（每份定義見下表），價格為示範估計，實際品牌、份量與烹調方式差異很大。LP 解可能出現「只吃兩三種食物」的極端餐單（這是線性規劃的數學特性，不代表均衡飲食）。個人營養需求請諮詢醫師或營養師。
+</section>
+
+<section class="card">
+<h2>目標與約束（每日）</h2>
+<div class="grid">
+<label>最佳化目標
+<select id="inObjective">
+<option value="minCost" selected>成本最低</option>
+<option value="minKcal">熱量最低（在蛋白質等下限下）</option>
+<option value="maxProtein">蛋白質最高</option>
+</select></label>
+<label>熱量下限 kcal<input id="inKcalMin" type="number" value="1800" min="0" step="50"></label>
+<label>熱量上限 kcal<input id="inKcalMax" type="number" value="2200" min="0" step="50"></label>
+<label>蛋白質下限 g<input id="inProteinMin" type="number" value="90" min="0" step="5"></label>
+<label>膳食纖維下限 g<input id="inFiberMin" type="number" value="25" min="0" step="1"></label>
+<label>脂肪上限 g<input id="inFatMax" type="number" value="80" min="0" step="5"></label>
+<label>碳水下限 g<input id="inCarbMin" type="number" value="200" min="0" step="10"></label>
+<label>預算上限 NT$（0＝不限）<input id="inBudget" type="number" value="0" min="0" step="10"></label>
+<label>每種食物上限（份）<input id="inMaxServ" type="number" value="4" min="0.5" step="0.5"></label>
+</div>
+<p><button id="btnSolve">▶ 求解最佳餐單</button></p>
+<small>份數允許小數（LP 連續變數的特性，例如 1.5 顆蛋）；下表會同時顯示約略份量。把某約束設為 0 或極大值可近似「不設限」，但熱量上下限互斥、蛋白質要求過高等情況會被求解器判定為「無可行解」。</small>
+</section>
+
+<section class="card">
+<h2>最佳餐單結果</h2>
+<p id="status">尚未求解。</p>
+<div class="scroll"><table id="resultTable">
+<thead><tr><th>食物（每份）</th><th>份數</th><th>熱量</th><th>蛋白質 g</th><th>纖維 g</th><th>成本 NT$</th></tr></thead>
+<tbody id="resultBody"></tbody>
+</table></div>
+<div class="scroll"><table id="totalsTable">
+<thead><tr><th>營養素</th><th>合計</th><th>目標</th><th>達成</th></tr></thead>
+<tbody id="totalsBody"></tbody>
+</table></div>
+</section>
+
+<section class="card">
+<h2>食物資料（近似教科書值，價格為示範估計）</h2>
+<div class="scroll"><table>
+<thead><tr><th>食物（每份定義）</th><th>kcal</th><th>蛋白質 g</th><th>纖維 g</th><th>碳水 g</th><th>脂肪 g</th><th>NT$/份</th></tr></thead>
+<tbody id="foodBody"></tbody>
+</table></div>
+<small>數值為常見營養成分表的約略值（例如雞蛋 1 顆≈70 kcal／6 g 蛋白質），未經實驗室驗證，僅供演算法示範。</small>
+</section>
+</main>
+<footer>
+<p><strong>免責聲明：</strong>本頁為非營利教育工具，示範線性規劃（兩階段 Simplex 法），不提供醫療、營養或減重建議。營養值與價格均為近似示範資料；如有特殊健康狀況、過敏或飲食限制，請諮詢合格專業人士。</p>
+</footer>
+<script>
+"use strict";
+/* ============ Two-phase simplex (Bland's rule) ============
+   solveLP({c, constraints:[{a:[...], sense:'<='|'>='|'=', rhs}], maximize})
+   variables x_j >= 0. Returns {status:'optimal'|'infeasible'|'unbounded', x, objective, iterations} */
+function invertMatrix(M){
+  const n=M.length,A=M.map((row,i)=>row.concat(M.map((_,j)=>i===j?1:0)));
+  for(let col=0;col<n;col++){
+    let piv=col;for(let r=col+1;r<n;r++)if(Math.abs(A[r][col])>Math.abs(A[piv][col]))piv=r;
+    if(Math.abs(A[piv][col])<1e-12)throw new Error("singular basis");
+    [A[col],A[piv]]=[A[piv],A[col]];
+    const d=A[col][col];for(let j=0;j<2*n;j++)A[col][j]/=d;
+    for(let r=0;r<n;r++){if(r===col)continue;const f=A[r][col];if(f!==0)for(let j=0;j<2*n;j++)A[r][j]-=f*A[col][j];}
+  }
+  return A.map(row=>row.slice(n));
+}
+const EPS=1e-9;
+function simplexPhase(c,A,b,basis){
+  /* min c x, A x = b, x>=0, basis feasible. Mutates basis copy. */
+  const m=A.length,N=c.length;basis=basis.slice();
+  let iterations=0;
+  while(true){
+    if(++iterations>10000)throw new Error("simplex iteration limit");
+    const B=basis.map(j=>A.map(row=>row[j])); /* columns */
+    const Bmat=A.map((_,i)=>basis.map(j=>A[i][j]));
+    const Binv=invertMatrix(Bmat);
+    const xB=Binv.map(row=>row.reduce((s,v,k)=>s+v*b[k],0));
+    const cB=basis.map(j=>c[j]);
+    const y=Binv[0].map((_,k)=>cB.reduce((s,cv,i)=>s+cv*Binv[i][k],0)); /* y = cB Binv */
+    const inBasis=new Set(basis);
+    let entering=-1;
+    for(let j=0;j<N;j++){ /* Bland: smallest index with negative reduced cost */
+      if(inBasis.has(j))continue;
+      let rc=c[j];for(let i=0;i<m;i++)rc-=y[i]*A[i][j];
+      if(rc<-1e-9){entering=j;break;}
+    }
+    if(entering===-1){
+      const x=new Array(N).fill(0);basis.forEach((j,i)=>x[j]=Math.max(0,xB[i]));
+      return{status:"optimal",x,basis,iterations,
+             objective:c.reduce((s,cv,j)=>s+cv*x[j],0)};
+    }
+    const d=Binv.map(row=>row.reduce((s,v,k)=>s+v*A[k][entering],0));
+    let leave=-1,bestRatio=Infinity;
+    for(let i=0;i<m;i++){
+      if(d[i]>EPS){
+        const ratio=Math.max(0,xB[i])/d[i];
+        if(ratio<bestRatio-1e-12||(Math.abs(ratio-bestRatio)<=1e-12&&basis[i]<basis[leave])){
+          bestRatio=ratio;leave=i;
+        }
+      }
+    }
+    if(leave===-1)return{status:"unbounded",iterations};
+    basis[leave]=entering;
+  }
+}
+function solveLP(problem){
+  const n=problem.c.length;
+  const sign=problem.maximize?-1:1;
+  /* normalize constraints: rhs >= 0 */
+  const cons=problem.constraints.map(ct=>{
+    let{a,sense,rhs}=ct;a=a.slice();
+    if(rhs<0){a=a.map(v=>-v);rhs=-rhs;sense=sense==="<="?">=":sense===">="?"<=":"=";}
+    return{a,sense,rhs};
+  });
+  /* build standard form columns: x, slack/surplus, artificials */
+  let N=n;const extra=[]; /* per constraint: {slack:col|null, art:col|null} */
+  cons.forEach(ct=>{
+    if(ct.sense==="<=")extra.push({slack:N++,art:null});
+    else if(ct.sense===">=")extra.push({slack:N++,art:N++});
+    else extra.push({slack:null,art:N++});
+  });
+  const m=cons.length;
+  let A=cons.map((ct,i)=>{
+    const row=new Array(N).fill(0);
+    ct.a.forEach((v,j)=>row[j]=v);
+    if(extra[i].slack!==null)row[extra[i].slack]=ct.sense==="<="?1:-1;
+    if(extra[i].art!==null)row[extra[i].art]=1;
+    return row;
+  });
+  let b=cons.map(ct=>ct.rhs);
+  let basis=extra.map(e=>e.art!==null?e.art:e.slack);
+  const artCols=new Set(extra.filter(e=>e.art!==null).map(e=>e.art));
+  let totalIter=0;
+  if(artCols.size){
+    const c1=new Array(N).fill(0);artCols.forEach(j=>c1[j]=1);
+    const ph1=simplexPhase(c1,A,b,basis);totalIter+=ph1.iterations;
+    if(ph1.status!=="optimal"||ph1.objective>1e-7)
+      return{status:"infeasible",iterations:totalIter};
+    basis=ph1.basis;
+    /* drive artificials out of basis / drop redundant rows */
+    const keepRows=[];
+    for(let i=0;i<m;i++){
+      if(artCols.has(basis[i])){
+        /* find non-artificial column with nonzero entry in row i of Binv A */
+        const Bmat=A.map((_,r)=>basis.map(j=>A[r][j]));
+        const Binv=invertMatrix(Bmat);
+        let swap=-1;
+        for(let j=0;j<N;j++){
+          if(artCols.has(j)||basis.includes(j))continue;
+          let v=0;for(let k=0;k<m;k++)v+=Binv[i][k]*A[k][j];
+          if(Math.abs(v)>1e-9){swap=j;break;}
+        }
+        if(swap===-1)continue; /* redundant row: drop */
+        basis[i]=swap;
+      }
+      keepRows.push(i);
+    }
+    /* remove artificial columns, remap indices */
+    const remap=new Map();let idx=0;
+    for(let j=0;j<N;j++)if(!artCols.has(j))remap.set(j,idx++);
+    A=keepRows.map(i=>{const row=new Array(idx).fill(0);
+      for(let j=0;j<N;j++)if(remap.has(j))row[remap.get(j)]=A[i][j];return row;});
+    b=keepRows.map(i=>b[i]);
+    basis=keepRows.map(i=>remap.get(basis[i]));
+    N=idx;
+  }
+  const c=new Array(N).fill(0);
+  problem.c.forEach((v,j)=>c[j]=sign*v);
+  const ph2=simplexPhase(c,A,b,basis);totalIter+=ph2.iterations;
+  if(ph2.status!=="optimal")return{status:ph2.status,iterations:totalIter};
+  const x=ph2.x.slice(0,n).map(v=>Math.abs(v)<1e-9?0:v);
+  return{status:"optimal",x,objective:problem.c.reduce((s,cv,j)=>s+cv*x[j],0),iterations:totalIter};
+}
+
+/* ============ Food data (approximate textbook values per serving) ============ */
+const FOODS=[
+ {name:"白飯 1 碗 (200g)",kcal:280,protein:5,fiber:1,carb:62,fat:1,cost:15},
+ {name:"燕麥 40g",kcal:150,protein:5,fiber:4,carb:27,fat:3,cost:12},
+ {name:"全麥麵包 2 片",kcal:160,protein:7,fiber:4,carb:28,fat:2,cost:20},
+ {name:"地瓜 200g",kcal:180,protein:3,fiber:6,carb:41,fat:0,cost:25},
+ {name:"雞蛋 1 顆",kcal:70,protein:6,fiber:0,carb:0.5,fat:5,cost:8},
+ {name:"雞胸肉 100g",kcal:165,protein:31,fiber:0,carb:0,fat:4,cost:35},
+ {name:"板豆腐 150g",kcal:120,protein:12,fiber:2,carb:3,fat:7,cost:18},
+ {name:"鮭魚 100g",kcal:208,protein:20,fiber:0,carb:0,fat:13,cost:70},
+ {name:"牛奶 240ml",kcal:150,protein:8,fiber:0,carb:12,fat:8,cost:22},
+ {name:"希臘優格 170g",kcal:100,protein:17,fiber:0,carb:6,fat:0.5,cost:45},
+ {name:"乳清蛋白 1 匙",kcal:120,protein:24,fiber:0,carb:3,fat:1,cost:30},
+ {name:"花生醬 2 湯匙",kcal:190,protein:8,fiber:2,carb:6,fat:16,cost:15},
+ {name:"花椰菜 150g",kcal:50,protein:4,fiber:4,carb:10,fat:0.5,cost:25},
+ {name:"菠菜 150g",kcal:35,protein:4,fiber:3,carb:5,fat:0.5,cost:20},
+ {name:"香蕉 1 根",kcal:105,protein:1.3,fiber:3,carb:27,fat:0.4,cost:15},
+ {name:"橄欖油 1 湯匙",kcal:119,protein:0,fiber:0,carb:0,fat:14,cost:8}
+];
+const NUTRIENTS=["kcal","protein","fiber","carb","fat","cost"];
+function totals(servings,foods){
+  foods=foods||FOODS;const t={};NUTRIENTS.forEach(k=>t[k]=0);
+  servings.forEach((s,i)=>NUTRIENTS.forEach(k=>t[k]+=s*foods[i][k]));
+  return t;
+}
+const DEFAULT_TARGETS={objective:"minCost",kcalMin:1800,kcalMax:2200,proteinMin:90,
+  fiberMin:25,fatMax:80,carbMin:200,budget:0,maxServ:4};
+function buildProblem(t,foods){
+  foods=foods||FOODS;
+  const col=k=>foods.map(f=>f[k]);
+  const cons=[];
+  if(t.kcalMin>0)cons.push({a:col("kcal"),sense:">=",rhs:t.kcalMin,label:"熱量下限"});
+  if(t.kcalMax>0)cons.push({a:col("kcal"),sense:"<=",rhs:t.kcalMax,label:"熱量上限"});
+  if(t.proteinMin>0)cons.push({a:col("protein"),sense:">=",rhs:t.proteinMin,label:"蛋白質下限"});
+  if(t.fiberMin>0)cons.push({a:col("fiber"),sense:">=",rhs:t.fiberMin,label:"纖維下限"});
+  if(t.fatMax>0)cons.push({a:col("fat"),sense:"<=",rhs:t.fatMax,label:"脂肪上限"});
+  if(t.carbMin>0)cons.push({a:col("carb"),sense:">=",rhs:t.carbMin,label:"碳水下限"});
+  if(t.budget>0)cons.push({a:col("cost"),sense:"<=",rhs:t.budget,label:"預算上限"});
+  foods.forEach((f,i)=>{const a=foods.map(()=>0);a[i]=1;
+    cons.push({a,sense:"<=",rhs:t.maxServ,label:f.name+" 上限"});});
+  let c,maximize=false;
+  if(t.objective==="minKcal")c=col("kcal");
+  else if(t.objective==="maxProtein"){c=col("protein");maximize=true;}
+  else c=col("cost");
+  return{c,constraints:cons,maximize};
+}
+function planMeal(targets,foods){
+  const t=Object.assign({},DEFAULT_TARGETS,targets||{});
+  const res=solveLP(buildProblem(t,foods));
+  if(res.status!=="optimal")return{status:res.status,targets:t,iterations:res.iterations};
+  return{status:"optimal",targets:t,servings:res.x,objective:res.objective,
+         totals:totals(res.x,foods),iterations:res.iterations};
+}
+
+/* ============ UI ============ */
+const $=id=>document.getElementById(id);
+function readTargets(){
+  const num=(id,d)=>{const v=parseFloat($(id).value);return isFinite(v)?v:d;};
+  return{objective:$("inObjective").value,kcalMin:num("inKcalMin",1800),kcalMax:num("inKcalMax",2200),
+    proteinMin:num("inProteinMin",90),fiberMin:num("inFiberMin",25),fatMax:num("inFatMax",80),
+    carbMin:num("inCarbMin",200),budget:num("inBudget",0),maxServ:Math.max(0.1,num("inMaxServ",4))};
+}
+const r1=v=>Math.round(v*10)/10;
+let lastPlan=null;
+function solve(){
+  const t=readTargets();const plan=planMeal(t);lastPlan=plan;
+  const body=$("resultBody"),tot=$("totalsBody");body.innerHTML="";tot.innerHTML="";
+  if(plan.status!=="optimal"){
+    $("status").innerHTML='<span class="err">❌ 無可行解（infeasible）：</span>目前約束互相矛盾（例如蛋白質要求太高但熱量／預算上限太低、或每種食物份數上限太低）。請放寬約束再試。';
+    return plan;
+  }
+  const objName=t.objective==="minKcal"?"總熱量":t.objective==="maxProtein"?"總蛋白質":"總成本";
+  const unit=t.objective==="minKcal"?" kcal":t.objective==="maxProtein"?" g":" NT$";
+  $("status").innerHTML='<span class="ok">✅ 最佳解找到</span>（Simplex 迭代 '+plan.iterations+' 步）：'+
+    objName+" = <b>"+r1(plan.objective)+unit+"</b>。LP 解傾向集中吃少數食物，這是數學最佳、不是均衡飲食建議。";
+  plan.servings.forEach((s,i)=>{
+    if(s<0.005)return;const f=FOODS[i];
+    const tr=document.createElement("tr");
+    tr.innerHTML="<td>"+f.name+"</td><td>"+r1(s)+"</td><td>"+Math.round(s*f.kcal)+
+      "</td><td>"+r1(s*f.protein)+"</td><td>"+r1(s*f.fiber)+"</td><td>"+r1(s*f.cost)+"</td>";
+    body.appendChild(tr);
+  });
+  const T=plan.totals;
+  const rows=[["熱量 kcal",Math.round(T.kcal),t.kcalMin+" – "+t.kcalMax,T.kcal/Math.max(1,t.kcalMax)],
+    ["蛋白質 g",r1(T.protein),"≥ "+t.proteinMin,T.protein/Math.max(1,t.proteinMin)],
+    ["纖維 g",r1(T.fiber),"≥ "+t.fiberMin,T.fiber/Math.max(1,t.fiberMin)],
+    ["碳水 g",r1(T.carb),"≥ "+t.carbMin,T.carb/Math.max(1,t.carbMin)],
+    ["脂肪 g",r1(T.fat),"≤ "+t.fatMax,T.fat/Math.max(1,t.fatMax)],
+    ["成本 NT$",r1(T.cost),t.budget>0?"≤ "+t.budget:"—",t.budget>0?T.cost/t.budget:0]];
+  rows.forEach(r=>{
+    const tr=document.createElement("tr");
+    tr.innerHTML="<td>"+r[0]+"</td><td>"+r[1]+"</td><td>"+r[2]+
+      '</td><td><div class="bar"><i style="width:'+Math.min(100,r[3]*100)+'%"></i></div></td>';
+    tot.appendChild(tr);
+  });
+  return plan;
+}
+function renderFoods(){
+  const body=$("foodBody");if(!body)return;body.innerHTML="";
+  FOODS.forEach(f=>{
+    const tr=document.createElement("tr");
+    tr.innerHTML="<td>"+f.name+"</td><td>"+f.kcal+"</td><td>"+f.protein+"</td><td>"+f.fiber+
+      "</td><td>"+f.carb+"</td><td>"+f.fat+"</td><td>"+f.cost+"</td>";
+    body.appendChild(tr);
+  });
+}
+if(typeof document!=="undefined"&&$("btnSolve")){
+  renderFoods();$("btnSolve").addEventListener("click",solve);solve();
+}
+window.__app={solveLP,FOODS,totals,buildProblem,planMeal,DEFAULT_TARGETS,readTargets,solve,
+  getLastPlan:()=>lastPlan};
+</script>
+</body>
+</html>
